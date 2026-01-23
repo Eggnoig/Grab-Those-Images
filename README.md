@@ -135,7 +135,9 @@ python cdn_downloader.py --folder /path/to/manga_root
 ```bash
 python manga_to_pdf.py /path/to/manga_root --name MySeries
 ```
+
 Generates one PDF with chapter breaks from all the images with the manga root folder. It is reccomended to double check the images before pdf regeneration in case you are missing pages/ have extras you do not want within the finished PDF.
+
 ---
 
 ## CLI Reference
