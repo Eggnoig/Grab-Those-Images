@@ -35,15 +35,28 @@ DOM_TIMEOUT = 5000
 DOWNLOAD_RETRIES = 3
 DOWNLOAD_DELAY = 0.2  # seconds
 
-#Utils
+# Utils
 def ensure_dir(p: Path):
+    # Create output directory tree if missing.
     p.mkdir(parents=True, exist_ok=True)
 
 def derive_download_dir(url):
+    # Base output location per site domain.
     return Path.home() / "Pictures" / urlparse(url).netloc.replace(".", "_")
 
 def is_supported_image(url):
     return url.lower().split("?")[0].endswith((".jpg", ".jpeg", ".webp", ".png"))
+
+def extract_srcset(urls):
+    out = []
+    for entry in urls:
+        if not entry:
+            continue
+        for part in entry.split(","):
+            url = part.strip().split(" ", 1)[0]
+            if url:
+                out.append(url)
+    return out
 
 def numeric_sort_key(url):
     m = re.search(r"chapter[-/](\d+(?:[.-]\d+)*)", url, re.I)
@@ -59,6 +72,7 @@ def unwrap_proxy_image(url):
     return url
 
 def parse_retry_set(expr):
+    # Parse "1,3-5" into a set of chapter identifiers.
     out = set()
     for part in expr.split(","):
         part = part.strip()
@@ -70,7 +84,14 @@ def parse_retry_set(expr):
             out.add(part)
     return out
 
-#CDN / Network helpers
+# Lazy-load helper
+def auto_scroll(page, steps=12, delay_ms=300):
+    # Trigger lazy-loaders by scrolling the page.
+    for _ in range(steps):
+        page.evaluate("window.scrollBy(0, document.body.scrollHeight);")
+        page.wait_for_timeout(delay_ms)
+
+# CDN / Network helpers
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -79,6 +100,7 @@ HEADERS = {
 }
 
 def download_image(url, path, page=None):
+    # Download with requests, then fall back to browser fetch if needed.
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
         try:
             r = requests.get(url, timeout=30, headers=HEADERS)
@@ -110,37 +132,63 @@ def download_image(url, path, page=None):
     return False
 
 def extract_image_urls(page):
+    # Pull image URLs from DOM, srcset, and meta tags.
     urls = page.eval_on_selector_all(
         "img",
         """els => els.map(img =>
             img.src ||
             img.dataset.src ||
             img.dataset.lazySrc ||
+            img.dataset.srcset ||
             img.getAttribute("data-src") ||
-            img.getAttribute("data-lazy-src")
+            img.getAttribute("data-lazy-src") ||
+            img.getAttribute("data-original") ||
+            img.getAttribute("data-echo") ||
+            img.getAttribute("srcset")
         )"""
     )
+    meta_urls = page.eval_on_selector_all(
+        "meta[property='og:image'], meta[property='twitter:image'], meta[name='twitter:image']",
+        "els => els.map(el => el.getAttribute('content'))"
+    )
+    srcsets = page.eval_on_selector_all(
+        "source[srcset]",
+        "els => els.map(el => el.getAttribute('srcset'))"
+    )
+    urls.extend(meta_urls)
+    urls.extend(extract_srcset(srcsets))
+    urls.extend(extract_srcset(urls))
     cleaned = []
     for url in urls:
         if not url:
             continue
+        if url.startswith("data:") or url.startswith("blob:"):
+            continue
+        if url.startswith("//"):
+            url = f"{urlparse(page.url).scheme}:{url}"
+        elif not url.startswith("http://") and not url.startswith("https://"):
+            url = urljoin(page.url, url)
         url = unwrap_proxy_image(url).split("?")[0]
-        if is_supported_image(url):
+        path_suffix = Path(urlparse(url).path).suffix.lower()
+        if is_supported_image(url) or path_suffix == "":
             cleaned.append(url)
     return list(dict.fromkeys(cleaned))
 
 def capture_images_via_network(page, chapter_url, wait_ms=8000):
+    # Capture image responses directly from network traffic.
     captured = []
     def on_response(response):
         try:
             url = unwrap_proxy_image(response.url).split("?")[0]
-            if is_supported_image(url):
+            content_type = response.headers.get("content-type", "").lower()
+            if content_type.startswith("image/") or is_supported_image(url):
                 captured.append(url)
         except:
             pass
     page.on("response", on_response)
     try:
         page.goto(chapter_url, wait_until="domcontentloaded", timeout=DOM_TIMEOUT)
+        auto_scroll(page)
         page.wait_for_timeout(wait_ms)
     except Exception as e:
         print(f"[WARN] Network capture issue: {e}")
@@ -148,6 +196,7 @@ def capture_images_via_network(page, chapter_url, wait_ms=8000):
     return list(dict.fromkeys(captured))
 
 def save_url_list(chapter, urls, out_dir):
+    # Persist URLs for reuse with CDN downloader.
     f = out_dir / f"chapter_{chapter}.txt"
     with open(f, "w") as fp:
         for u in urls:
@@ -156,10 +205,12 @@ def save_url_list(chapter, urls, out_dir):
 
 # Cloudflare / ads bypass
 def is_cloudflare(page):
+    # Lightweight check for common Cloudflare challenge text.
     html = page.content().lower()
     return "just a moment" in html or "cf-challenge" in html
 
 def setup_page(page):
+    # Block popups and common ad networks for stability.
     page.add_init_script("""
         Object.defineProperty(window, 'open', { value: () => null, writable: false });
     """)
@@ -173,7 +224,7 @@ def setup_page(page):
             route.continue_()
     page.route("**/*", block)
 
-#Chapter scrape
+# Chapter scrape
 def scrape_chapter(page, chapter_url, chapter_dir):
     ensure_dir(chapter_dir)
     m = re.search(r"chapter[-/](\d+(?:[.-]\d+)*)", chapter_url, re.I)
@@ -184,6 +235,7 @@ def scrape_chapter(page, chapter_url, chapter_dir):
     try:
         page.goto(chapter_url, wait_until="domcontentloaded", timeout=DOM_TIMEOUT)
         page.wait_for_timeout(WAIT_AFTER_LOAD)
+        auto_scroll(page)
         if not is_cloudflare(page):
             images = extract_image_urls(page)
     except Exception:
@@ -211,7 +263,7 @@ def scrape_chapter(page, chapter_url, chapter_dir):
         download_image(url, img_path, page=page)
         time.sleep(DOWNLOAD_DELAY)
 
-#Main
+# Main
 def scrape(index_url):
     out_root = derive_download_dir(index_url)
     ensure_dir(out_root)

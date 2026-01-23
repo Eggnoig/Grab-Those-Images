@@ -1,8 +1,8 @@
 # Grab-Those-Images
 
-Grab-Those-Images is a **CLI-based manga image scraper** designed to reliably download **entire manga chapters** from modern manga websites that employ aggressive anti-bot protections, lazy loading, CDN restrictions, or request blocking.
+Grab-Those-Images is a **CLI-based manga image scraper** designed to reliably download entire manga chapters from modern manga websites that employ aggressive anti-bot protections, lazy loading, CDN restrictions, or request blocking.
 
-Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses **Playwright-driven browser automation with network interception** to capture image responses directly from a real browser session. This enables successful scraping on sites that return `403 Forbidden`, reset connections, or block direct image downloads entirely.
+Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses Playwright with network interception to capture image responses directly from a real browser session. This enables successful scraping on sites that return `403 Forbidden`, reset connections, or block direct image downloads entirely.
 
 ---
 
@@ -10,12 +10,13 @@ Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses **Pl
 
 -  Full chapter scraping (all pages)
 -  Browser-based image capture (CDN-safe)
--  Handles lazy-loaded images
+-  Handles lazy-loaded images and meta-based image lists
 -  Automatic image ordering with zero-padded filenames
 -  Saves per-chapter image URL lists
 -  Retry support for individual chapters
 -  Resume-safe (skips already-downloaded images)
 -  Works on sites where direct downloads fail
+-  Optional tools for CDN-only downloads and PDF export
 
 ---
 
@@ -32,6 +33,7 @@ Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses **Pl
 - **Python 3.10+**
 - **pip**
 - **Playwright (Chromium)**
+- **Pillow**, **PyPDF2**, **reportlab** (installed via `requirements.txt`)
 
 ---
 
@@ -55,47 +57,46 @@ venv\\Scripts\\activate     # Windows
 ### 3. Install Python Dependencies
 
 ```bash
-sudo pip install -r requirements.txt
+pip install -r requirements.txt
 ```
 
 ### 4. Install Playwright Browsers
 
 ```bash
-sudo playwright install chromium
-```
-
----
-
-## `requirements.txt`
-
-```
-certifi==2026.1.4
-charset-normalizer==3.4.4
-greenlet==3.3.0
-idna==3.11
-playwright==1.57.0
-pyee==13.0.0
-requests==2.32.5
-typing_extensions==4.15.0
-urllib3==2.6.3
+playwright install chromium
 ```
 
 ---
 
 ## Usage
 
+### TUI Launcher
+
+`tui.py` is a quick, easy way to run the scraper,
+but each script can still be used independently when needed.
+
+Run the interactive menu to launch the scraper, CDN downloader, or PDF builder:
+
+```bash
+python tui.py
+```
+
+### Scripts Overview
+
+| Script | Purpose |
+| --- | --- |
+| `tui.py` | Interactive menu for running the tools quickly |
+| `scraper.py` | Browser-based chapter scraper and URL list generator |
+| `cdn_downloader.py` | Downloads images from saved `chapter_*.txt` lists |
+| `manga_to_pdf.py` | Builds or updates a PDF from chapter image folders |
+
 ### Basic Scraping
 
 ```bash
-python scraper.py https://examplemangasite.com/manga/series-name/
+python scraper.py https://examplemangasite.com/manga/
 ```
 
-This will:
-
-- Fetch the manga index page
-- Enumerate all chapters
-- Create per-chapter directories
-- Capture and download all images in correct order
+This will fetch the manga index page that has all of the chapters, if the site doesn't link all the chapters, it will be harder to successfully extract each one. It then enumerates through the index list and creates per chapter directories where it will capture/download all images in the correct order.
 
 ---
 
@@ -117,23 +118,64 @@ Only the specified chapter will be reprocessed.
 python scraper.py https://examplemangasite.com/manga/series-name/ --extract-only
 ```
 
-Each chapter directory will contain a `.txt` file listing all detected image URLs.
+Each chapter directory will contain a `.txt` file listing all detected image URLs. This can then be used later on with the CDN downloader script to fully download the chapter for that .txt file. This is used particularly with sites that deploy harder ad redirects.
 
 ---
 
-## CLI Help
+## Additional Tools
+
+### CDN Downloader (from saved URL lists)
+
+```bash
+python cdn_downloader.py --folder /path/to/manga_root
+```
+
+### Manga to PDF
+
+```bash
+python manga_to_pdf.py /path/to/manga_root --name MySeries
+```
+Generates one PDF with chapter breaks from all the images with the manga root folder. It is reccomended to double check the images before pdf regeneration in case you are missing pages/ have extras you do not want within the finished PDF.
+---
+
+## CLI Reference
+
+TUI (quick launcher):
 
 ```
-usage: scraper.py [-h] [--retry-chapter N] [--extract-only] INDEX_URL
+python tui.py
+```
+
+Scraper:
+
+```
+usage: scraper.py <index_url> [--extract-only] [--retry-chapter X] [--use-requests]
 
 positional arguments:
   INDEX_URL            Manga index URL (series page)
 
 optional arguments:
-  -h, --help           Show this help message and exit
-  --retry-chapter N    Re-scrape a specific chapter number
   --extract-only       Only extract and save image URLs, do not download images
+  --retry-chapter X    Re-scrape specific chapter(s), e.g. 12 or 12-15,18
+  --use-requests       Fetch the index page via requests instead of browser
 ```
+
+CDN downloader:
+
+```
+usage: cdn_downloader.py --folder FOLDER PATH
+```
+
+--folder: Root folder that contains chapter subfolders with `chapter_*.txt` URL lists.
+
+PDF builder:
+
+```
+usage: manga_to_pdf.py FOLDER PATH [--name NAME] [--rebuild]
+```
+
+FOLDER: Manga base folder containing chapter image directories.
+--rebuild: Ignore any previous state and regenerate the PDF from scratch.
 
 ---
 
@@ -172,7 +214,7 @@ This approach avoids:
 
 ## Supported Sites
 
-Scrape-Those-Images works best on sites that:
+Grab-Those-Images works best on sites that:
 
 - Load images dynamically
 - Use `<img>` tags or JavaScript-based rendering
@@ -216,7 +258,7 @@ The author assumes **no responsibility** for misuse.
 ## Roadmap
 
 - Automatic lazy-scroll detection
-- CBZ / PDF export
+- CBZ export
 - Parallel chapter processing
 - Metadata extraction (title, volume, chapter info)
 
@@ -233,4 +275,3 @@ MIT License
 Pull requests are welcome.
 
 If you encounter a partially working site, open an issue with logs (do **not** include copyrighted links).
-

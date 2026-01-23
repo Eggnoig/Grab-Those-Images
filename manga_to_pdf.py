@@ -15,6 +15,7 @@ JPEG_QUALITY = 85
 
 
 def numeric_key(name: str):
+    # Natural sort for chapter names with numbers.
     out, buf = [], ""
     for c in name:
         if c.isdigit():
@@ -30,15 +31,18 @@ def numeric_key(name: str):
 
 
 def load_state(base: Path):
+    # Track last merged chapter to allow incremental builds.
     f = base / STATE_FILE
     return f.read_text().strip() if f.exists() else None
 
 
 def save_state(base: Path, chapter: str):
+    # Persist latest processed chapter.
     (base / STATE_FILE).write_text(chapter)
 
 
 def resize_image(path: Path):
+    # Downscale oversized pages for smaller PDFs.
     img = Image.open(path).convert("RGB")
     if img.width > MAX_WIDTH:
         r = MAX_WIDTH / img.width
@@ -47,6 +51,7 @@ def resize_image(path: Path):
 
 
 def build_chapter_pdf(chapter_dir: Path, tmp_pdf: Path):
+    # Render a single chapter into a temporary PDF.
     c = canvas.Canvas(str(tmp_pdf))
     page_count = 0
 
@@ -92,6 +97,7 @@ def main():
     current_page = 0
 
     if output_pdf.exists() and not args.rebuild:
+        # Append new chapters to the existing PDF.
         reader = PdfReader(output_pdf)
         for p in reader.pages:
             writer.add_page(p)
@@ -99,6 +105,7 @@ def main():
 
     for chapter in chapters:
         if last_done and numeric_key(chapter.name) <= numeric_key(last_done):
+            # Skip chapters already merged in previous runs.
             continue
 
         print(f"Adding {chapter.name}")

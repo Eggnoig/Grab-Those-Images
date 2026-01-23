@@ -18,12 +18,14 @@ args = parser.parse_args()
 
 root_folder = Path(args.folder)
 if not root_folder.is_dir():
+    # Fail fast if the provided root folder is invalid.
     print(f"❌ Folder does not exist: {root_folder}")
     sys.exit(1)
 
 # ---------- Find all txt files ----------
 txt_files = sorted(root_folder.rglob("chapter_*.txt"))
 if not txt_files:
+    # Nothing to download if URL lists are missing.
     print(f"❌ No chapter_*.txt files found under {root_folder}")
     sys.exit(1)
 
@@ -49,6 +51,7 @@ def convert_webp_to_jpg(webp_path: Path, remove_original=True):
 
 # ---------- Download Function ----------
 def download_image(url, path_base):
+    # Use a hotlink-friendly header set.
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (X11; Linux x86_64) "
@@ -69,6 +72,7 @@ def download_image(url, path_base):
     content_type = r.headers.get("Content-Type", "").lower()
 
     if not content_type.startswith("image/"):
+        # Skip HTML/error pages masquerading as images.
         print(f"⛔ Skipped non-image: {url} ({content_type})")
         return False
 
@@ -83,6 +87,7 @@ def download_image(url, path_base):
     path = path_base.with_suffix(ext)
 
     if path.exists():
+        # Keep existing files to allow safe resume.
         print(f"⏭️ Exists, skipping: {path.name}")
         return False
 
@@ -99,6 +104,7 @@ def download_image(url, path_base):
 
     # ---- Auto WebP → JPG ----
     if path.suffix == ".webp":
+        # Convert WebP to JPG for compatibility if desired.
         convert_webp_to_jpg(path)
 
     return True
