@@ -1,6 +1,5 @@
-Unreleased
+1/23/26
 - Added TUI launcher for quick access to scraper, CDN downloader, and PDF builder
 - Added meta tag URL extraction and expanded lazy-load handling
 - Added CDN downloader and manga-to-PDF usage docs
 - Updated requirements with Pillow, PyPDF2, and reportlab
-- Replaced emoji status markers with ASCII tags
