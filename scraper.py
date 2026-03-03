@@ -33,7 +33,7 @@ NAV_TIMEOUT = 180_000
 WAIT_AFTER_LOAD = 4000  # slight delay for page load
 DOM_TIMEOUT = 5000
 DOWNLOAD_RETRIES = 3
-DOWNLOAD_DELAY = 0.2  # seconds
+DOWNLOAD_DELAY = 0.1  # seconds
 
 # Utils
 def ensure_dir(p: Path):
@@ -205,7 +205,7 @@ def save_url_list(chapter, urls, out_dir):
 
 # Cloudflare / ads bypass
 def is_cloudflare(page):
-    # Lightweight check for common Cloudflare challenge text.
+    #check for common Cloudflare challenge text.
     html = page.content().lower()
     return "just a moment" in html or "cf-challenge" in html
 
@@ -260,7 +260,8 @@ def scrape_chapter(page, chapter_url, chapter_dir):
         img_path = chapter_dir / f"{i:03d}{ext}"
         if img_path.exists():
             continue
-        download_image(url, img_path, page=page)
+        if download_image(url, img_path, page=page):
+            print(f"Downloaded {img_path.name}")
         time.sleep(DOWNLOAD_DELAY)
 
 # Main

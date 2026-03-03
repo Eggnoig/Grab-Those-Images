@@ -1,4 +1,7 @@
-Unreleased
+Changelog
+
+2026-03-03
+- Added per-image success output during chapter downloads (for example, "Downloaded 001.jpg")
 - Added TUI launcher for quick access to scraper, CDN downloader, and PDF builder
 - Added meta tag URL extraction and expanded lazy-load handling
 - Added CDN downloader and manga-to-PDF usage docs
