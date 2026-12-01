@@ -1,33 +1,10 @@
 #!/usr/bin/env python3
-import os
-import sys
 import requests
 from pathlib import Path
 import argparse
 from PIL import Image
 
-# ---------- CLI ----------
-parser = argparse.ArgumentParser(
-    description="Automated CDN image downloader from chapter URL lists"
-)
-parser.add_argument(
-    "--folder", "-f", required=True,
-    help="Root folder containing chapter subfolders with chapter_*.txt files"
-)
-args = parser.parse_args()
-
-root_folder = Path(args.folder)
-if not root_folder.is_dir():
-    # Fail fast if the provided root folder is invalid.
-    print(f"❌ Folder does not exist: {root_folder}")
-    sys.exit(1)
-
-# ---------- Find all txt files ----------
-txt_files = sorted(root_folder.rglob("chapter_*.txt"))
-if not txt_files:
-    # Nothing to download if URL lists are missing.
-    print(f"❌ No chapter_*.txt files found under {root_folder}")
-    sys.exit(1)
+from image_dimensions import add_dimension_arguments, read_dimension_limits
 
 # ---------- WebP → JPG ----------
 def convert_webp_to_jpg(webp_path: Path, remove_original=True):
@@ -50,7 +27,7 @@ def convert_webp_to_jpg(webp_path: Path, remove_original=True):
     return True
 
 # ---------- Download Function ----------
-def download_image(url, path_base):
+def download_image(url, path_base, limits):
     # Use a hotlink-friendly header set.
     headers = {
         "User-Agent": (
@@ -63,41 +40,31 @@ def download_image(url, path_base):
     }
 
     try:
-        r = requests.get(url, headers=headers, stream=True, timeout=30)
-        r.raise_for_status()
-    except Exception as e:
-        print(f"❌ Request failed: {url} ({e})")
-        return False
+        with requests.get(url, headers=headers, stream=True, timeout=30) as response:
+            response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "").lower()
+            if not content_type.startswith("image/"):
+                print(f"⛔ Skipped non-image: {url} ({content_type})")
+                return False
 
-    content_type = r.headers.get("Content-Type", "").lower()
+            ext_map = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+            ext = ext_map.get(content_type.split(";")[0], ".img")
+            path = path_base.with_suffix(ext)
+            if path.exists():
+                print(f"⏭️ Exists, skipping: {path.name}")
+                return False
 
-    if not content_type.startswith("image/"):
-        # Skip HTML/error pages masquerading as images.
-        print(f"⛔ Skipped non-image: {url} ({content_type})")
-        return False
-
-    # Decide extension from Content-Type
-    ext_map = {
-        "image/jpeg": ".jpg",
-        "image/png": ".png",
-        "image/webp": ".webp",
-    }
-
-    ext = ext_map.get(content_type.split(";")[0], ".img")
-    path = path_base.with_suffix(ext)
-
-    if path.exists():
-        # Keep existing files to allow safe resume.
-        print(f"⏭️ Exists, skipping: {path.name}")
-        return False
-
-    try:
-        with open(path, "wb") as f:
-            for chunk in r.iter_content(8192):
-                if chunk:
-                    f.write(chunk)
-    except Exception as e:
-        print(f"❌ Write failed: {path} ({e})")
+            if limits.active:
+                content = response.content
+                if not limits.allows(content, path.name):
+                    return False
+                path.write_bytes(content)
+            else:
+                with path.open("wb") as output:
+                    for chunk in response.iter_content(8192):
+                        output.write(chunk)
+    except (requests.RequestException, OSError) as error:
+        print(f"❌ Download failed: {url} ({error})")
         return False
 
     print(f"⬇️ Downloaded {path.name}")
@@ -109,18 +76,34 @@ def download_image(url, path_base):
 
     return True
 
-# ---------- Process each txt file ----------
-for txt_file in txt_files:
-    chapter_dir = txt_file.parent
-    print(f"\n📂 Processing {txt_file.name} → {chapter_dir}")
+def main():
+    parser = argparse.ArgumentParser(description="Download images from chapter URL lists")
+    parser.add_argument("--folder", "-f", required=True, help="Root folder containing chapter URL lists")
+    add_dimension_arguments(parser)
+    args = parser.parse_args()
+    limits = read_dimension_limits(parser, args)
 
-    urls = [u for u in txt_file.read_text().splitlines() if u.strip()]
-    if not urls:
-        print("⚠️ Empty URL list, skipping")
-        continue
+    root_folder = Path(args.folder)
+    if not root_folder.is_dir():
+        parser.exit(1, f"Folder does not exist: {root_folder}\n")
 
-    for idx, url in enumerate(urls, 1):
-        filename_base = chapter_dir / f"{idx:03d}"
-        download_image(url, filename_base)
+    txt_files = sorted(root_folder.rglob("chapter_*.txt"))
+    if not txt_files:
+        parser.exit(1, f"No chapter_*.txt files found under {root_folder}\n")
 
-print("\n✅ All chapters processed!")
+    for txt_file in txt_files:
+        chapter_dir = txt_file.parent
+        print(f"\n📂 Processing {txt_file.name} → {chapter_dir}")
+        urls = [url for url in txt_file.read_text().splitlines() if url.strip()]
+        if not urls:
+            print("⚠️ Empty URL list, skipping")
+            continue
+
+        for idx, url in enumerate(urls, 1):
+            download_image(url, chapter_dir / f"{idx:03d}", limits)
+
+    print("\n✅ All chapters processed!")
+
+
+if __name__ == "__main__":
+    main()

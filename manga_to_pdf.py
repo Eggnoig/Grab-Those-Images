@@ -112,6 +112,10 @@ def main():
 
         tmp = base / f".{chapter.name}.tmp.pdf"
         pages = build_chapter_pdf(chapter, tmp)
+        if pages == 0:
+            tmp.unlink()
+            print(f"Skipping {chapter.name}: no supported images")
+            continue
 
         reader = PdfReader(tmp)
         for p in reader.pages:

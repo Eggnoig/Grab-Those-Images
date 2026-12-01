@@ -1,6 +1,6 @@
 # Grab-Those-Images
 
-Grab-Those-Images is a **CLI-based manga image scraper** designed to reliably download entire manga chapters from modern manga websites that employ aggressive anti-bot protections, lazy loading, CDN restrictions, or request blocking.
+Grab-Those-Images is a **manga image scraper with a desktop GUI and command-line tools** designed to download manga chapters from websites that use lazy loading and CDNs.
 
 Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses Playwright with network interception to capture image responses directly from a real browser session. This enables successful scraping on sites that return `403 Forbidden`, reset connections, or block direct image downloads entirely.
 
@@ -15,6 +15,7 @@ Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses Play
 -  Saves per-chapter image URL lists
 -  Retry support for individual chapters
 -  Resume-safe (skips already-downloaded images)
+-  Optional minimum and maximum image dimensions
 -  Works on sites where direct downloads fail
 -  Optional tools for CDN-only downloads and PDF export
 
@@ -34,6 +35,7 @@ Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses Play
 - **pip**
 - **Playwright (Chromium)**
 - **Pillow**, **PyPDF2**, **reportlab** (installed via `requirements.txt`)
+- **Tkinter** for the desktop GUI (included with standard Windows Python installations)
 
 ---
 
@@ -70,6 +72,29 @@ playwright install chromium
 
 ## Usage
 
+### Desktop GUI
+
+After installing the dependencies and Chromium, launch the Tkinter app:
+
+```bash
+python gui.py
+```
+
+Use the **Scrape chapters** tab to enter a series URL, **Download from URL lists** to choose a folder of saved chapter lists, or **Build PDF** to choose a manga folder. The **Activity** panel shows progress and skipped downloads.
+
+### Filter images by size
+
+Enter **720** for minimum width and **1200** for minimum height to save images at least 720 pixels wide and 1200 pixels tall. An image that falls outside either limit is skipped. You can set a width limit or a height limit on its own, add maximums, or leave all fields blank to disable filtering. The limits include images that match them exactly.
+
+The command-line equivalents are:
+
+```bash
+python scraper.py https://examplemangasite.com/manga/ --min-width 720 --min-height 1200
+python cdn_downloader.py --folder /path/to/manga_root --min-width 720 --min-height 1200
+```
+
+The downloader checks the image bytes before writing a file. Ads within the range can still be saved, and manga pages outside the range are skipped. Existing files stay on disk. Saved URL lists still contain every detected URL, so you can retry with different bounds. When using **Save URLs only**, apply the filter later in **Download from URL lists**.
+
 ### TUI Launcher
 
 `tui.py` is a quick, easy way to run the scraper,
@@ -85,6 +110,7 @@ python tui.py
 
 | Script | Purpose |
 | --- | --- |
+| `gui.py` | Desktop launcher for all three tools with download filters and live progress |
 | `tui.py` | Interactive menu for running the tools quickly |
 | `scraper.py` | Browser-based chapter scraper and URL list generator |
 | `cdn_downloader.py` | Downloads images from saved `chapter_*.txt` lists |
@@ -151,7 +177,7 @@ python tui.py
 Scraper:
 
 ```
-usage: scraper.py <index_url> [--extract-only] [--retry-chapter X] [--use-requests]
+usage: scraper.py <index_url> [--extract-only] [--retry-chapter X] [--use-requests] [size limits]
 
 positional arguments:
   INDEX_URL            Manga index URL (series page)
@@ -165,10 +191,12 @@ optional arguments:
 CDN downloader:
 
 ```
-usage: cdn_downloader.py --folder FOLDER PATH
+usage: cdn_downloader.py --folder FOLDER [size limits]
 ```
 
 --folder: Root folder that contains chapter subfolders with `chapter_*.txt` URL lists.
+
+Both downloaders accept `--min-width`, `--max-width`, `--min-height`, and `--max-height` in pixels.
 
 PDF builder:
 

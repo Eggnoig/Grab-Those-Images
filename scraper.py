@@ -1,5 +1,5 @@
+import argparse
 import os
-import sys
 import time
 import re
 import uuid
@@ -9,24 +9,10 @@ from pathlib import Path
 from urllib.parse import urlparse, urljoin, parse_qs, unquote
 from playwright.sync_api import sync_playwright
 
-# ---------------- CLI ----------------
-if len(sys.argv) < 2:
-    print("Usage: python scraper.py <index_url> [--extract-only] [--retry-chapter X] [--use-requests]")
-    sys.exit(1)
-
-INDEX_URL = sys.argv[1]
-EXTRACT_ONLY = "--extract-only" in sys.argv
-USE_REQUESTS = "--use-requests" in sys.argv
-
-RETRY_CHAPTERS = None
-if "--retry-chapter" in sys.argv:
-    i = sys.argv.index("--retry-chapter")
-    RETRY_CHAPTERS = sys.argv[i + 1]
-
+from image_dimensions import DimensionLimits, add_dimension_arguments, read_dimension_limits
 
 # Profiles
 BASE_PROFILE_DIR = os.path.expanduser("~/.config/chromium-playwright-profiles")
-RUN_PROFILE = os.path.join(BASE_PROFILE_DIR, f"profile-{uuid.uuid4().hex}")
 
 # Settings
 NAV_TIMEOUT = 180_000
@@ -96,15 +82,16 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) "
                 "Chrome/117.0.0.0 Safari/537.36",
-    "Referer": INDEX_URL,
 }
 
-def download_image(url, path, page=None):
+def download_image(url, path, headers, limits, page=None):
     # Download with requests, then fall back to browser fetch if needed.
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
         try:
-            r = requests.get(url, timeout=30, headers=HEADERS)
+            r = requests.get(url, timeout=30, headers=headers)
             r.raise_for_status()
+            if not limits.allows(r.content, path.name):
+                return False
             path.write_bytes(r.content)
             return True
         except Exception as e:
@@ -122,7 +109,10 @@ def download_image(url, path, page=None):
                             }""",
                             url
                         )
-                        path.write_bytes(bytes(content))
+                        content = bytes(content)
+                        if not limits.allows(content, path.name):
+                            return False
+                        path.write_bytes(content)
                         print(f"[OK] Browser fallback succeeded: {path.name}")
                         return True
                     except Exception as e2:
@@ -225,7 +215,7 @@ def setup_page(page):
     page.route("**/*", block)
 
 # Chapter scrape
-def scrape_chapter(page, chapter_url, chapter_dir):
+def scrape_chapter(page, chapter_url, chapter_dir, headers, limits, extract_only):
     ensure_dir(chapter_dir)
     m = re.search(r"chapter[-/](\d+(?:[.-]\d+)*)", chapter_url, re.I)
     chapter_name = m.group(1) if m else "unknown"
@@ -252,7 +242,7 @@ def scrape_chapter(page, chapter_url, chapter_dir):
     url_list = save_url_list(chapter_name, images, chapter_dir)
     print(f"Saved URL list: {url_list}")
 
-    if EXTRACT_ONLY:
+    if extract_only:
         return
 
     for i, url in enumerate(images, 1):
@@ -260,18 +250,22 @@ def scrape_chapter(page, chapter_url, chapter_dir):
         img_path = chapter_dir / f"{i:03d}{ext}"
         if img_path.exists():
             continue
-        if download_image(url, img_path, page=page):
+        if download_image(url, img_path, headers, limits, page=page):
             print(f"Downloaded {img_path.name}")
         time.sleep(DOWNLOAD_DELAY)
 
 # Main
-def scrape(index_url):
+def scrape(index_url, *, extract_only=False, retry_set=None, use_requests=False,
+           limits=DimensionLimits()):
     out_root = derive_download_dir(index_url)
     ensure_dir(out_root)
+    print(f"Output folder: {out_root}")
+    headers = {**HEADERS, "Referer": index_url}
+    run_profile = os.path.join(BASE_PROFILE_DIR, f"profile-{uuid.uuid4().hex}")
 
     with sync_playwright() as p:
         context = p.chromium.launch_persistent_context(
-            user_data_dir=RUN_PROFILE,
+            user_data_dir=run_profile,
             headless=False,
             timeout=NAV_TIMEOUT,
             args=["--no-sandbox","--disable-blink-features=AutomationControlled"]
@@ -280,10 +274,10 @@ def scrape(index_url):
         setup_page(page)
 
         #Fetch index
-        if USE_REQUESTS:
+        if use_requests:
             print(f"Fetching index via requests: {index_url}")
             try:
-                r = requests.get(index_url, timeout=30, headers=HEADERS)
+                r = requests.get(index_url, timeout=30, headers=headers)
                 r.raise_for_status()
                 raw = re.findall(r'href="([^"]*chapter[^"]*)"', r.text, re.I)
                 chapters = sorted({urljoin(index_url, u) for u in raw}, key=numeric_sort_key)
@@ -300,8 +294,7 @@ def scrape(index_url):
             raw = page.eval_on_selector_all("a[href*='chapter']", "els => els.map(a => a.href)")
             chapters = sorted({urljoin(index_url, u) for u in raw}, key=numeric_sort_key)
 
-        if RETRY_CHAPTERS:
-            retry_set = parse_retry_set(RETRY_CHAPTERS)
+        if retry_set:
             chapters = [
                 c for c in chapters
                 if (m := re.search(r"chapter[-/](\d+(?:[.-]\d+)*)", c, re.I))
@@ -320,11 +313,28 @@ def scrape(index_url):
             m = re.search(r"chapter[-/](\d+(?:[.-]\d+)*)", chapter_url, re.I)
             chapter_name = m.group(1) if m else "unknown"
             chapter_dir = out_root / f"Chapter_{chapter_name}"
-            scrape_chapter(page, chapter_url, chapter_dir)
+            scrape_chapter(page, chapter_url, chapter_dir, headers, limits, extract_only)
 
         context.close()
 
     print("\n[OK] Scrape complete")
 
+def main():
+    parser = argparse.ArgumentParser(description="Download chapter images from a manga index")
+    parser.add_argument("index_url", help="Manga index URL (series page)")
+    parser.add_argument("--extract-only", action="store_true", help="Save only image URL lists")
+    parser.add_argument("--retry-chapter", help="Chapters to retry, e.g. 12 or 12-15,18")
+    parser.add_argument("--use-requests", action="store_true", help="Fetch the index via requests")
+    add_dimension_arguments(parser)
+    args = parser.parse_args()
+    limits = read_dimension_limits(parser, args)
+    try:
+        retry_set = parse_retry_set(args.retry_chapter) if args.retry_chapter else None
+    except ValueError:
+        parser.error("Use chapter numbers or ranges, e.g. 12 or 12-15,18.")
+    scrape(args.index_url, extract_only=args.extract_only, retry_set=retry_set,
+           use_requests=args.use_requests, limits=limits)
+
+
 if __name__ == "__main__":
-    scrape(INDEX_URL)
+    main()
