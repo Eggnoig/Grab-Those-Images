@@ -1,307 +1,171 @@
-# Grab-Those-Images
+# Image Labeler
 
-Grab-Those-Images is a **manga image scraper with a desktop GUI and command-line tools** designed to download manga chapters from websites that use lazy loading and CDNs.
+`ImageLabeler.py` renames JPEG images across a collection of chapter folders using one continuous number sequence and a chapter prefix.
 
-Unlike some scrapers that rely solely on `requests`, Grab-Those-Images uses Playwright with network interception to capture image responses directly from a real browser session. This enables successful scraping on sites that return `403 Forbidden`, reset connections, or block direct image downloads entirely.
-
----
-
-## Features
-
--  Full chapter scraping (all pages)
--  Browser-based image capture (CDN-safe)
--  Handles lazy-loaded images and meta-based image lists
--  Automatic image ordering with zero-padded filenames
--  Saves per-chapter image URL lists
--  Retry support for individual chapters
--  Resume-safe (skips already-downloaded images)
--  Optional minimum and maximum image dimensions
--  Works on sites where direct downloads fail
--  Optional tools for CDN-only downloads and PDF export
-
----
+For example, images in `Chapter 1` are numbered first with the prefix `CH1_`, followed by images in `Chapter 2` with the prefix `CH2_`, and so on. The chapter prefix uses the number in the folder name; folders without a number use their position in the naturally sorted folder list. The image sequence does not restart when the script enters a new folder.
 
 ## Requirements
 
-### System Requirements
+- Python 3.9 or newer
+- No third-party packages are required
 
-- Linux, macOS, or Windows
-- Internet connection
-- Chromium-compatible system
+## Expected folder layout
 
-### Software Requirements
+Create one main folder containing the chapter folders:
 
-- **Python 3.10+**
-- **pip**
-- **Playwright (Chromium)**
-- **Pillow**, **PyPDF2**, **reportlab** (installed via `requirements.txt`)
-- **Tkinter** for the desktop GUI (included with standard Windows Python installations)
-
----
-
-## Installation
-
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/Eggnoig/Grab-Those-Images.git
-cd Grab-Those-Images
+```text
+My Book/
+├── Chapter 1/
+│   ├── page 1.jpg
+│   └── page 2.jpg
+├── Chapter 2/
+│   ├── scan 1.jpeg
+│   └── scan 2.jpg
+└── Chapter 10/
+    └── final page.jpg
 ```
 
-### 2. Create and Activate a Virtual Environment (Recommended)
-
-```bash
-python3 -m venv venv
-source venv/bin/activate  # Linux/macOS
-venv\\Scripts\\activate     # Windows
-```
-
-### 3. Install Python Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 4. Install Playwright Browsers
-
-```bash
-playwright install chromium
-```
-
----
+The script processes every immediate subfolder of the selected main folder. Images must be directly inside those subfolders; nested folders are not scanned.
 
 ## Usage
 
-### Desktop GUI
+Open a terminal in the folder containing `ImageLabeler.py`.
 
-After installing the dependencies and Chromium, launch the Tkinter app:
+### Preview the changes
 
-```bash
-python gui.py
-```
-
-Use the **Scrape chapters** tab to enter a series URL, **Download from URL lists** to choose a folder of saved chapter lists, or **Build PDF** to choose a manga folder. The **Activity** panel shows progress and skipped downloads.
-
-### Filter images by size
-
-Enter **720** for minimum width and **1200** for minimum height to save images at least 720 pixels wide and 1200 pixels tall. An image that falls outside either limit is skipped. You can set a width limit or a height limit on its own, add maximums, or leave all fields blank to disable filtering. The limits include images that match them exactly.
-
-The command-line equivalents are:
+Run a dry run before renaming anything:
 
 ```bash
-python scraper.py https://examplemangasite.com/manga/ --min-width 720 --min-height 1200
-python cdn_downloader.py --folder /path/to/manga_root --min-width 720 --min-height 1200
+python3 ImageLabeler.py "/path/to/My Book" --dry-run
 ```
 
-The downloader checks the image bytes before writing a file. Ads within the range can still be saved, and manga pages outside the range are skipped. Existing files stay on disk. Saved URL lists still contain every detected URL, so you can retry with different bounds. When using **Save URLs only**, apply the filter later in **Download from URL lists**.
+On Windows, the command may be:
 
-### TUI Launcher
+```powershell
+py ImageLabeler.py "C:\path\to\My Book" --dry-run
+```
 
-`tui.py` is a quick, easy way to run the scraper,
-but each script can still be used independently when needed.
+The preview displays each current path and its proposed new filename without changing any files.
 
-Run the interactive menu to launch the scraper, CDN downloader, or PDF builder:
+### Rename the images
+
+After checking the preview, run the command without `--dry-run`:
 
 ```bash
-python tui.py
+python3 ImageLabeler.py "/path/to/My Book"
 ```
 
-### Scripts Overview
+On Windows:
 
-| Script | Purpose |
-| --- | --- |
-| `gui.py` | Desktop launcher for all three tools with download filters and live progress |
-| `tui.py` | Interactive menu for running the tools quickly |
-| `scraper.py` | Browser-based chapter scraper and URL list generator |
-| `cdn_downloader.py` | Downloads images from saved `chapter_*.txt` lists |
-| `manga_to_pdf.py` | Builds or updates a PDF from chapter image folders |
+```powershell
+py ImageLabeler.py "C:\path\to\My Book"
+```
 
-### Basic Scraping
+### Rename and collect copies in one folder
+
+Use `--copy-to` followed by a relative folder name to keep the renamed images in
+their chapter folders and also place copies together in a folder inside the main
+folder:
 
 ```bash
-python scraper.py https://examplemangasite.com/manga/
+python3 ImageLabeler.py "/path/to/My Book" --copy-to "Labeled Images"
 ```
 
-This will fetch the manga index page that has all of the chapters, if the site doesn't link all the chapters, it will be harder to successfully extract each one. It then enumerates through the index list and creates per chapter directories where it will capture/download all images in the correct order.
+On Windows:
 
----
+```powershell
+py ImageLabeler.py "C:\path\to\My Book" --copy-to "Labeled Images"
+```
 
-### Retry a Specific Chapter
-
-If a chapter was skipped or failed:
+Preview both the renames and copies by combining `--copy-to` with `--dry-run`:
 
 ```bash
-python scraper.py https://examplemangasite.com/manga/series-name/ --retry-chapter 225
+python3 ImageLabeler.py "/path/to/My Book" --copy-to "Labeled Images" --dry-run
 ```
 
-Only the specified chapter will be reprocessed.
+During a dry run, the script prints every planned rename and copy. It does not
+rename files, copy images, or create the destination folder.
 
----
+## Result
 
-### Extract URLs Only (No Image Downloads)
+Using the example layout above, the result will be:
+
+```text
+My Book/
+├── Chapter 1/
+│   ├── CH1_00001.jpg
+│   └── CH1_00002.jpg
+├── Chapter 2/
+│   ├── CH2_00003.jpg
+│   └── CH2_00004.jpg
+└── Chapter 10/
+    └── CH10_00005.jpg
+```
+
+With `--copy-to "Labeled Images"`, the chapter folders still contain the renamed
+images and an additional consolidated folder is created:
+
+```text
+My Book/
+├── Chapter 1/
+│   ├── CH1_00001.jpg
+│   └── CH1_00002.jpg
+├── Chapter 2/
+│   ├── CH2_00003.jpg
+│   └── CH2_00004.jpg
+├── Chapter 10/
+│   └── CH10_00005.jpg
+└── Labeled Images/
+    ├── CH1_00001.jpg
+    ├── CH1_00002.jpg
+    ├── CH2_00003.jpg
+    ├── CH2_00004.jpg
+    └── CH10_00005.jpg
+```
+
+The copy destination must be a relative path inside the main folder. When
+`--copy-to` is used, that destination is excluded from the list of chapter
+folders, including on later runs.
+
+Names use at least five digits. If there are more than 99,999 images, the width increases automatically.
+
+## Sorting behavior
+
+Folder names and image names are sorted naturally. This means:
+
+```text
+Chapter 1
+Chapter 2
+Chapter 10
+```
+
+instead of the alphabetical order `Chapter 1`, `Chapter 10`, `Chapter 2`.
+
+The same sorting rule is applied to the image filenames within each chapter.
+
+## Supported images
+
+The script processes files ending in:
+
+- `.jpg`
+- `.jpeg`
+
+Matching is case-insensitive, so `.JPG` and `.JPEG` also work. Other file types are left unchanged. JPEG files using the `.jpeg` extension are renamed with the `.jpg` extension; the image data itself is not modified or converted.
+
+SVG files are ignored: they are not renamed or copied.
+
+## Safety notes
+
+- Back up important images before performing a bulk rename.
+- Always use `--dry-run` first and verify the displayed order.
+- The script will not overwrite an unrelated file that already has a planned destination name.
+- Copied images will not overwrite files already present in the copy destination.
+- Temporary filenames are used during the rename to prevent numbered files from colliding with one another.
+
+## Help
+
+Display the built-in command help with:
 
 ```bash
-python scraper.py https://examplemangasite.com/manga/series-name/ --extract-only
+python3 ImageLabeler.py --help
 ```
-
-Each chapter directory will contain a `.txt` file listing all detected image URLs. This can then be used later on with the CDN downloader script to fully download the chapter for that .txt file. This is used particularly with sites that deploy harder ad redirects.
-
----
-
-## Additional Tools
-
-### CDN Downloader (from saved URL lists)
-
-```bash
-python cdn_downloader.py --folder /path/to/manga_root
-```
-
-### Manga to PDF
-
-```bash
-python manga_to_pdf.py /path/to/manga_root --name MySeries
-```
-
-Generates one PDF with chapter breaks from all the images with the manga root folder. It is reccomended to double check the images before pdf regeneration in case you are missing pages/ have extras you do not want within the finished PDF.
-
----
-
-## CLI Reference
-
-TUI (quick launcher):
-
-```
-python tui.py
-```
-
-Scraper:
-
-```
-usage: scraper.py <index_url> [--extract-only] [--retry-chapter X] [--use-requests] [size limits]
-
-positional arguments:
-  INDEX_URL            Manga index URL (series page)
-
-optional arguments:
-  --extract-only       Only extract and save image URLs, do not download images
-  --retry-chapter X    Re-scrape specific chapter(s), e.g. 12 or 12-15,18
-  --use-requests       Fetch the index page via requests instead of browser
-```
-
-CDN downloader:
-
-```
-usage: cdn_downloader.py --folder FOLDER [size limits]
-```
-
---folder: Root folder that contains chapter subfolders with `chapter_*.txt` URL lists.
-
-Both downloaders accept `--min-width`, `--max-width`, `--min-height`, and `--max-height` in pixels.
-
-PDF builder:
-
-```
-usage: manga_to_pdf.py FOLDER PATH [--name NAME] [--rebuild]
-```
-
-FOLDER: Manga base folder containing chapter image directories.
---rebuild: Ignore any previous state and regenerate the PDF from scratch.
-
----
-
-## Output Structure
-
-```
-Pictures/
-└── site_domain/
-    └── Chapter_225/
-        ├── 001.jpg
-        ├── 002.jpg
-        ├── 003.jpg
-        └── chapter_225.txt
-```
-
-- Images are zero-padded for proper ordering
-- URL lists are always saved for recovery or reuse
-
----
-
-## How It Works
-
-1. Loads chapter pages in a real Chromium browser
-2. Listens for network image responses
-3. Captures image bytes directly from the browser session
-4. Saves images locally without making direct CDN requests
-
-This approach avoids:
-
-- 403 Forbidden errors
-- CDN connection resets
-- Missing lazy-loaded pages
-- Broken or partially loaded chapters
-
----
-
-## Supported Sites
-
-Grab-Those-Images works best on sites that:
-
-- Load images dynamically
-- Use `<img>` tags or JavaScript-based rendering
-- Employ common manga CDNs
-
-Behavior varies per site; some may still require site-specific adjustments.
-
----
-
-## Troubleshooting
-
-### Chapter Stuck or Incomplete
-
-- Use `--retry-chapter`
-- Inspect the saved `.txt` URL list
-
-### Images Missing
-
-- The site may require scrolling or delayed loading
-- Open an issue with logs (do **not** include copyrighted URLs)
-
-### Connection Resets
-
-- Handled automatically via browser capture
-- Direct CDN requests are intentionally avoided
-
----
-
-## Legal Disclaimer
-
-This project is intended for **educational and personal archival use only**.
-
-- Do not scrape content you do not have rights to
-- Respect website Terms of Service
-- Support original creators and publishers
-
-The author assumes **no responsibility** for misuse.
-
----
-
-## Roadmap
-
-- Automatic lazy-scroll detection
-- CBZ export
-- Parallel chapter processing
-- Metadata extraction (title, volume, chapter info)
-
----
-
-## License
-
-MIT License
-
----
-
-## Contributing
-
-Pull requests are welcome.
-
-If you encounter a partially working site, open an issue with logs (do **not** include copyrighted links).
