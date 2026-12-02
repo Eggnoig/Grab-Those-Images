@@ -10,6 +10,7 @@ from urllib.parse import urlparse, urljoin, parse_qs, unquote
 from playwright.sync_api import sync_playwright
 
 from image_dimensions import DimensionLimits, add_dimension_arguments, read_dimension_limits
+from output_files import temporary_output
 
 # Profiles
 BASE_PROFILE_DIR = os.path.expanduser("~/.config/chromium-playwright-profiles")
@@ -26,9 +27,16 @@ def ensure_dir(p: Path):
     # Create output directory tree if missing.
     p.mkdir(parents=True, exist_ok=True)
 
-def derive_download_dir(url):
-    # Base output location per site domain.
-    return Path.home() / "Pictures" / urlparse(url).netloc.replace(".", "_")
+def derive_download_dir(url, output_dir=None):
+    # Keep chapter folders grouped by site under the selected parent.
+    parsed = urlparse(url)
+    if not parsed.hostname:
+        raise ValueError("Enter a series index URL with a hostname.")
+    site = re.sub(r"[^\w-]", "_", parsed.hostname)
+    if (port := parsed.port) is not None:
+        site += f"_{port}"
+    parent = Path.home() / "Pictures" if output_dir is None else Path(output_dir)
+    return parent / site
 
 def is_supported_image(url):
     return url.lower().split("?")[0].endswith((".jpg", ".jpeg", ".webp", ".png"))
@@ -92,7 +100,8 @@ def download_image(url, path, headers, limits, page=None):
             r.raise_for_status()
             if not limits.allows(r.content, path.name):
                 return False
-            path.write_bytes(r.content)
+            with temporary_output(path) as temporary:
+                temporary.write_bytes(r.content)
             return True
         except Exception as e:
             if attempt < DOWNLOAD_RETRIES:
@@ -112,7 +121,8 @@ def download_image(url, path, headers, limits, page=None):
                         content = bytes(content)
                         if not limits.allows(content, path.name):
                             return False
-                        path.write_bytes(content)
+                        with temporary_output(path) as temporary:
+                            temporary.write_bytes(content)
                         print(f"[OK] Browser fallback succeeded: {path.name}")
                         return True
                     except Exception as e2:
@@ -188,7 +198,7 @@ def capture_images_via_network(page, chapter_url, wait_ms=8000):
 def save_url_list(chapter, urls, out_dir):
     # Persist URLs for reuse with CDN downloader.
     f = out_dir / f"chapter_{chapter}.txt"
-    with open(f, "w") as fp:
+    with temporary_output(f) as temporary, temporary.open("w") as fp:
         for u in urls:
             fp.write(u + "\n")
     return f
@@ -256,8 +266,8 @@ def scrape_chapter(page, chapter_url, chapter_dir, headers, limits, extract_only
 
 # Main
 def scrape(index_url, *, extract_only=False, retry_set=None, use_requests=False,
-           limits=DimensionLimits()):
-    out_root = derive_download_dir(index_url)
+           limits=DimensionLimits(), output_dir=None):
+    out_root = derive_download_dir(index_url, output_dir)
     ensure_dir(out_root)
     print(f"Output folder: {out_root}")
     headers = {**HEADERS, "Referer": index_url}
@@ -322,18 +332,24 @@ def scrape(index_url, *, extract_only=False, retry_set=None, use_requests=False,
 def main():
     parser = argparse.ArgumentParser(description="Download chapter images from a manga index")
     parser.add_argument("index_url", help="Manga index URL (series page)")
+    parser.add_argument("--output-dir", type=Path, help="Parent folder for the site's chapter collection")
     parser.add_argument("--extract-only", action="store_true", help="Save only image URL lists")
     parser.add_argument("--retry-chapter", help="Chapters to retry, e.g. 12 or 12-15,18")
     parser.add_argument("--use-requests", action="store_true", help="Fetch the index via requests")
     add_dimension_arguments(parser)
     args = parser.parse_args()
     limits = read_dimension_limits(parser, args)
+    output_dir = args.output_dir
+    if output_dir is not None:
+        output_dir = output_dir.expanduser().resolve()
+        if not output_dir.is_dir():
+            parser.error("Select an existing output folder.")
     try:
         retry_set = parse_retry_set(args.retry_chapter) if args.retry_chapter else None
     except ValueError:
         parser.error("Use chapter numbers or ranges, e.g. 12 or 12-15,18.")
     scrape(args.index_url, extract_only=args.extract_only, retry_set=retry_set,
-           use_requests=args.use_requests, limits=limits)
+           use_requests=args.use_requests, limits=limits, output_dir=output_dir)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import argparse
 from PIL import Image
 
 from image_dimensions import add_dimension_arguments, read_dimension_limits
+from output_files import temporary_output
 
 # ---------- WebP → JPG ----------
 def convert_webp_to_jpg(webp_path: Path, remove_original=True):
@@ -12,7 +13,8 @@ def convert_webp_to_jpg(webp_path: Path, remove_original=True):
     try:
         with Image.open(webp_path) as im:
             im = im.convert("RGB")
-            im.save(jpg_path, "JPEG", quality=95)
+            with temporary_output(jpg_path) as temporary:
+                im.save(temporary, "JPEG", quality=95)
     except Exception as e:
         print(f"❌ WebP → JPG failed: {webp_path.name} ({e})")
         return False
@@ -58,9 +60,10 @@ def download_image(url, path_base, limits):
                 content = response.content
                 if not limits.allows(content, path.name):
                     return False
-                path.write_bytes(content)
+                with temporary_output(path) as temporary:
+                    temporary.write_bytes(content)
             else:
-                with path.open("wb") as output:
+                with temporary_output(path) as temporary, temporary.open("wb") as output:
                     for chunk in response.iter_content(8192):
                         output.write(chunk)
     except (requests.RequestException, OSError) as error:

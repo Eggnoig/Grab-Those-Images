@@ -1,10 +1,13 @@
+import json
 import os
+import signal
 import subprocess
 import sys
 import tkinter as tk
+from datetime import datetime, timezone
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Thread
+from threading import Event, Thread
 from tkinter import filedialog, messagebox, ttk
 from tkinter.font import nametofont
 from urllib.parse import urlsplit
@@ -88,6 +91,35 @@ def configure_theme(root):
     style.map("Vertical.TScrollbar", background=[("active", BORDER)])
 
 
+def read_job_output(stream, lines):
+    with stream:
+        for line in stream:
+            lines.put(line)
+
+
+def terminate_job(process):
+    if os.name == "nt":
+        if process.poll() is None:
+            taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+            try:
+                result = subprocess.run(
+                    [str(taskkill), "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=5,
+                )
+                if result.returncode == 0:
+                    return True
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            process.kill()
+        return False
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return True
+
+
 class DimensionFields(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent, style="Inset.TFrame", padding=(12, 9))
@@ -133,6 +165,7 @@ class App:
         self.events = Queue()
         self.run_buttons = []
         self.running = False
+        self.stop_requested = Event()
         self.status = tk.StringVar(value="Ready")
 
         root.title("Grab-Those-Images")
@@ -149,7 +182,7 @@ class App:
         tabs.enable_traversal()
         self.build_scraper(self.add_tab(tabs, "Scrape chapters"))
         self.build_cdn(self.add_tab(tabs, "Download from URL lists"))
-        self.build_pdf(self.add_tab(tabs, "Build PDF"))
+        self.build_manga_export(self.add_tab(tabs, "Export..."))
 
         log_panel = ttk.Frame(layout, style="Card.TFrame", padding=12)
         log_panel.pack(fill="both", expand=True, pady=(14, 0))
@@ -158,6 +191,12 @@ class App:
         log_header = ttk.Frame(log_panel)
         log_header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
         ttk.Label(log_header, text="Activity", style="Section.TLabel").pack(side="left")
+        ttk.Button(log_header, text="Save log…", command=self.save_activity_log).pack(
+            side="right", padx=(12, 0)
+        )
+        self.stop_button = ttk.Button(log_header, text="Stop job", command=self.stop_job,
+                                      state="disabled")
+        self.stop_button.pack(side="right", padx=(12, 0))
         ttk.Label(log_header, textvariable=self.status, style="Status.TLabel").pack(side="right")
         scrollbar = ttk.Scrollbar(log_panel, orient="vertical")
         scrollbar.grid(row=1, column=1, sticky="ns", padx=(5, 0))
@@ -208,17 +247,18 @@ class App:
         ttk.Label(panel, text="Example: 12-15,18", style="Muted.TLabel").grid(
             row=2, column=1, sticky="w", padx=12
         )
+        self.scrape_output = self.add_entry(panel, 3, "Output folder (optional)", folder=True)
         self.extract_only = tk.BooleanVar()
         self.use_requests = tk.BooleanVar()
         options = ttk.Frame(panel)
-        options.grid(row=3, column=0, columnspan=3, sticky="w", pady=6)
+        options.grid(row=4, column=0, columnspan=3, sticky="w", pady=6)
         ttk.Checkbutton(options, text="Save URLs only", variable=self.extract_only,
                         command=self.toggle_scrape_filter).pack(side="left")
         ttk.Checkbutton(options, text="Fetch index with requests",
                         variable=self.use_requests).pack(side="left", padx=(16, 0))
         self.scrape_dimensions = DimensionFields(panel)
-        self.scrape_dimensions.grid(row=4, column=0, columnspan=3, sticky="ew")
-        self.add_run_button(panel, 5, "Start scrape", self.run_scraper)
+        self.scrape_dimensions.grid(row=5, column=0, columnspan=3, sticky="ew")
+        self.add_run_button(panel, 6, "Start scrape", self.run_scraper)
 
     def build_cdn(self, panel):
         self.cdn_folder = self.add_entry(panel, 0, "URL list folder", folder=True)
@@ -226,14 +266,45 @@ class App:
         self.cdn_dimensions.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         self.add_run_button(panel, 2, "Download images", self.run_cdn)
 
-    def build_pdf(self, panel):
-        self.pdf_folder = self.add_entry(panel, 0, "Manga folder", folder=True)
-        self.pdf_name = self.add_entry(panel, 1, "PDF name (optional)")
+    def build_manga_export(self, panel):
+        self.manga_folder = self.add_entry(panel, 0, "Manga folder", folder=True)
+        self.manga_output = self.add_entry(panel, 1, "Output folder (optional)", folder=True)
+        self.manga_name = self.add_entry(panel, 2, "Output name (optional)")
+        self.manga_format = tk.StringVar(value="pdf")
         self.rebuild_pdf = tk.BooleanVar()
-        ttk.Checkbutton(panel, text="Rebuild from scratch", variable=self.rebuild_pdf).grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=6
+        self.common_size = tk.BooleanVar()
+
+        ttk.Label(panel, text="Format").grid(row=3, column=0, sticky="w")
+        formats = ttk.Frame(panel)
+        formats.grid(row=3, column=1, columnspan=2, sticky="w", padx=(12, 0), pady=6)
+        for value in ("pdf", "cbz"):
+            ttk.Radiobutton(formats, text=value.upper(), value=value, variable=self.manga_format,
+                            command=self.update_manga_options).pack(side="left", padx=(0, 16))
+        self.rebuild_option = ttk.Checkbutton(
+            formats, text="Rebuild PDF from scratch", variable=self.rebuild_pdf
         )
-        self.add_run_button(panel, 3, "Build PDF", self.run_pdf)
+        self.rebuild_option.pack(side="left")
+
+        ttk.Checkbutton(panel, text="Keep only the most common exact image size",
+                        variable=self.common_size, command=self.update_manga_options).grid(
+            row=4, column=0, columnspan=3, sticky="w", pady=(0, 8)
+        )
+        self.manga_dimensions = DimensionFields(panel)
+        self.manga_dimensions.grid(row=5, column=0, columnspan=3, sticky="ew")
+
+        actions = ttk.Frame(panel)
+        actions.grid(row=6, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        preview = ttk.Button(actions, text="Preview page sizes",
+                             command=lambda: self.run_manga_export(preview=True))
+        preview.pack(side="left", padx=(0, 8))
+        export = ttk.Button(actions, text="Export manga", command=self.run_manga_export,
+                            style="Primary.TButton")
+        export.pack(side="left")
+        self.run_buttons.extend([preview, export])
+
+    def update_manga_options(self):
+        self.manga_dimensions.set_enabled(not self.common_size.get())
+        self.rebuild_option.state(["!disabled"] if self.manga_format.get() == "pdf" else ["disabled"])
 
     def toggle_scrape_filter(self):
         self.scrape_dimensions.set_enabled(not self.extract_only.get())
@@ -249,14 +320,16 @@ class App:
             return
 
         args = [url]
-        if self.extract_only.get():
-            args.append("--extract-only")
-        else:
-            try:
+        try:
+            if output := self.read_folder(self.scrape_output, optional=True):
+                args.extend(["--output-dir", output])
+            if self.extract_only.get():
+                args.append("--extract-only")
+            else:
                 args.extend(self.scrape_dimensions.cli_args())
-            except ValueError as error:
-                self.input_error(str(error))
-                return
+        except ValueError as error:
+            self.input_error(str(error))
+            return
         if retry := self.retry_entry.get().strip():
             args.extend(["--retry-chapter", retry])
         if self.use_requests.get():
@@ -272,28 +345,37 @@ class App:
             return
         self.start("cdn_downloader.py", "Download", ["--folder", folder, *dimensions])
 
-    def run_pdf(self):
+    def run_manga_export(self, *, preview=False):
+        output_format = self.manga_format.get()
         try:
-            folder = self.read_folder(self.pdf_folder)
+            folder = self.read_folder(self.manga_folder)
+            dimensions = ["--common-size"] if self.common_size.get() else self.manga_dimensions.cli_args()
+            output = None if preview else self.read_folder(self.manga_output, optional=True)
         except ValueError as error:
             self.input_error(str(error))
             return
-        args = [folder]
-        if name := self.pdf_name.get().strip():
-            name = name.removesuffix(".pdf")
-            if not name or any(character in name for character in '/\\:*?"<>|'):
-                self.input_error("Enter a PDF filename without a folder path.")
+        args = [folder, "--format", output_format, *dimensions]
+        if preview:
+            self.start("manga_to_pdf.py", "Page size preview", [*args, "--preview"])
+            return
+        if output:
+            args.extend(["--output-dir", output])
+        if name := self.manga_name.get().strip():
+            if any(character in name for character in '/\\:*?"<>|'):
+                self.input_error("Enter an output filename without a folder path.")
                 return
             args.extend(["--name", name])
-        if self.rebuild_pdf.get():
+        if output_format == "pdf" and self.rebuild_pdf.get():
             args.append("--rebuild")
-        self.start("manga_to_pdf.py", "PDF build", args)
+        self.start("manga_to_pdf.py", f"{output_format.upper()} export", args)
 
-    def read_folder(self, entry):
+    def read_folder(self, entry, *, optional=False):
         value = entry.get().strip()
+        if optional and not value:
+            return None
         folder = Path(value).expanduser()
         if not value or not folder.is_dir():
-            raise ValueError("Select an existing folder.")
+            raise ValueError("Select an existing output folder." if optional else "Select an existing folder.")
         return str(folder.resolve())
 
     def input_error(self, message):
@@ -301,34 +383,92 @@ class App:
 
     def start(self, script, label, args):
         self.running = True
+        self.stop_requested.clear()
+        self.stop_button.state(["!disabled"])
         for button in self.run_buttons:
             button.state(["disabled"])
         self.status.set(f"{label} running…")
         self.append_log(f"\n--- {label} started ---\n")
         Thread(target=self.run_process, args=(script, label, args), daemon=True).start()
 
+    def stop_job(self):
+        if self.running:
+            self.stop_button.state(["disabled"])
+            self.status.set("Stopping job…")
+            self.stop_requested.set()
+
     def run_process(self, script, label, args):
         command = [sys.executable, "-u", "-X", "utf8", str(ROOT / script), *args]
-        try:
-            with subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                encoding="utf-8", errors="replace",
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            ) as process:
-                for line in process.stdout:
-                    self.events.put(("log", line))
-                code = process.wait()
-            status = f"{label} finished" if code == 0 else f"{label} failed (exit {code})"
-        except OSError as error:
-            self.events.put(("log", f"Could not start {script}: {error}\n"))
-            status = f"{label} failed"
+        if self.stop_requested.is_set():
+            status = f"{label} stopped"
+        else:
+            try:
+                process = subprocess.Popen(
+                    command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                )
+            except OSError as error:
+                self.events.put(("log", f"Could not start {script}: {error}\n"))
+                status = f"{label} failed"
+            else:
+                status = self.monitor_process(process, label)
         self.events.put(("done", status))
+
+    def monitor_process(self, process, label):
+        lines = Queue()
+        reader = Thread(target=read_job_output, args=(process.stdout, lines), daemon=True)
+        reader.start()
+        # Read stdout separately so a silent subprocess cannot block a stop request.
+        while True:
+            if not reader.is_alive() and lines.empty() and (code := process.poll()) is not None:
+                return f"{label} finished" if code == 0 else f"{label} failed (exit {code})"
+            if self.stop_requested.is_set():
+                try:
+                    tree_stopped = terminate_job(process)
+                    process.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    self.stop_requested.clear()
+                    self.events.put(("stop_failed", f"Could not stop {label}: {error}"))
+                else:
+                    reader.join(timeout=0.25)
+                    for _ in range(lines.qsize()):
+                        self.events.put(("log", lines.get_nowait()))
+                    if not tree_stopped:
+                        self.events.put(("log", "Windows could not confirm that child processes stopped.\n"))
+                    return f"{label} stopped"
+            try:
+                self.events.put(("log", lines.get(timeout=0.1)))
+            except Empty:
+                continue
 
     def append_log(self, text):
         self.log.configure(state="normal")
         self.log.insert(tk.END, text)
         self.log.see(tk.END)
         self.log.configure(state="disabled")
+
+    def save_activity_log(self):
+        filename = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Save activity log",
+            initialfile="activity-log.json",
+            defaultextension=".json",
+            filetypes=[("JSON files", "*.json")],
+        )
+        if not filename:
+            return
+
+        snapshot = {
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+            "status": self.status.get(),
+            "lines": self.log.get("1.0", "end-1c").splitlines(),
+        }
+        try:
+            Path(filename).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n",
+                                      encoding="utf-8")
+        except OSError as error:
+            messagebox.showerror("Could not save activity log", str(error), parent=self.root)
 
     def poll_events(self):
         lines = []
@@ -339,10 +479,15 @@ class App:
                 break
             if event == "log":
                 lines.append(message)
+            elif event == "stop_failed":
+                lines.append(f"{message}\n")
+                self.status.set(message)
+                self.stop_button.state(["!disabled"])
             else:
                 lines.append(f"--- {message} ---\n")
                 self.status.set(message)
                 self.running = False
+                self.stop_button.state(["disabled"])
                 for button in self.run_buttons:
                     button.state(["!disabled"])
         if lines:
@@ -351,7 +496,7 @@ class App:
 
     def close(self):
         if self.running:
-            messagebox.showinfo("Job running", "Wait for the current job to finish before closing.",
+            messagebox.showinfo("Job running", "Use Stop job in Activity or wait for the job to finish.",
                                 parent=self.root)
         else:
             self.root.destroy()

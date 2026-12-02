@@ -22,6 +22,14 @@ class DimensionLimits:
     def active(self):
         return any(value is not None for value in vars(self).values())
 
+    def matches(self, width, height):
+        return (
+            (self.min_width is None or width >= self.min_width)
+            and (self.max_width is None or width <= self.max_width)
+            and (self.min_height is None or height >= self.min_height)
+            and (self.max_height is None or height <= self.max_height)
+        )
+
     def allows(self, content, filename):
         if not self.active:
             return True
@@ -35,12 +43,7 @@ class DimensionLimits:
             print(f"[SKIP] {filename}: could not read image dimensions ({error})")
             return False
 
-        if (
-            (self.min_width is not None and width < self.min_width)
-            or (self.max_width is not None and width > self.max_width)
-            or (self.min_height is not None and height < self.min_height)
-            or (self.max_height is not None and height > self.max_height)
-        ):
+        if not self.matches(width, height):
             print(f"[SKIP] {filename}: {width}x{height} is outside the image size limits")
             return False
         return True

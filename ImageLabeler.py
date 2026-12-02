@@ -9,15 +9,17 @@ import shutil
 import sys
 import uuid
 from pathlib import Path
+from typing import Iterator, Sequence
 
 
 JPEG_EXTENSIONS = {".jpg", ".jpeg"}
 
 
-def natural_key(path: Path) -> list[tuple[int, object]]:
+def natural_key(path: Path) -> tuple[list[tuple[int, int | str]], str]:
     """Return a key that sorts embedded numbers by value instead of as text."""
     parts = re.split(r"(\d+)", path.name.casefold())
-    return [(0, int(part)) if part.isdigit() else (1, part) for part in parts]
+    key = [(0, int(part)) if part.isdecimal() else (1, part) for part in parts]
+    return key, path.name
 
 
 def chapter_folders(
@@ -46,24 +48,31 @@ def jpeg_images(folder: Path) -> list[Path]:
     )
 
 
-def build_rename_plan(
-    main_folder: Path, excluded_folder: Path | None = None
-) -> list[tuple[Path, Path]]:
-    chapters = chapter_folders(main_folder, excluded_folder)
-    images_by_chapter = [(chapter, jpeg_images(chapter)) for chapter in chapters]
+def page_labels(
+    images_by_chapter: Sequence[tuple[Path, Sequence[Path]]],
+) -> Iterator[tuple[Path, int, str]]:
+    """Yield the chapter number and continuous, padded sequence for each image."""
     total = sum(len(images) for _, images in images_by_chapter)
     width = max(5, len(str(total)))
 
-    plan: list[tuple[Path, Path]] = []
     number = 1
     for chapter_index, (chapter, images) in enumerate(images_by_chapter, start=1):
         chapter_match = re.search(r"\d+", chapter.name)
         chapter_number = int(chapter_match.group()) if chapter_match else chapter_index
         for image in images:
-            destination = chapter / f"CH{chapter_number}_{number:0{width}d}.jpg"
-            plan.append((image, destination))
+            yield image, chapter_number, f"{number:0{width}d}"
             number += 1
-    return plan
+
+
+def build_rename_plan(
+    main_folder: Path, excluded_folder: Path | None = None
+) -> list[tuple[Path, Path]]:
+    chapters = chapter_folders(main_folder, excluded_folder)
+    images_by_chapter = [(chapter, jpeg_images(chapter)) for chapter in chapters]
+    return [
+        (image, image.with_name(f"CH{chapter}_{number}.jpg"))
+        for image, chapter, number in page_labels(images_by_chapter)
+    ]
 
 
 def rename_safely(plan: list[tuple[Path, Path]]) -> None:
